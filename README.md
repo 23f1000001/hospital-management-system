@@ -1,2 +1,2 @@
 # hospital-management-system
-placeholder
+A web-app where doctors, users, admin can interact with appointments
