@@ -92,7 +92,7 @@ onMounted(async () => {
     <label>Limit:</label>
     <input v-model.number="limit" type="number" min="1" max="1000" />
 
-    <button @click="fetchAuditLogs" :disabled="loading">Apply Filters</button>
+    <button class="btn btn-secondary btn-sm" @click="fetchAuditLogs" :disabled="loading">Apply Filters</button>
 
     <table v-if="!loading && rows.length">
       <thead>

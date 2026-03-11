@@ -1,0 +1,61 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: #f8f9fa;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+.hms-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.hms-main {
+  flex: 1 0 auto;
+}
+
+.hms-page,
+section {
+  background: #fff;
+  border: 1px solid #dee2e6;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.btn-ghost {
+  border: 1px solid #ced4da;
+  background: #fff;
+  color: #212529;
+}
+
+.table th,
+.table td {
+  vertical-align: middle;
+}
+
+@media (max-width: 768px) {
+  .hms-page,
+  section {
+    padding: 0.75rem;
+  }
+}

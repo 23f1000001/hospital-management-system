@@ -1,5 +1,6 @@
 venv/
 node_modules/
+23f1000001-master/
 
 # Python cache/build artifacts
 __pycache__/
@@ -12,10 +13,13 @@ __pycache__/
 backend/instance/
 instance/
 celerybeat-schedule
+celerybeat-schedule.*
+backend/exports/
 
 # Environment files
 .env
 .env.*
+!.env.example
 
 # Frontend build output
 frontend/dist/

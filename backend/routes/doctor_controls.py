@@ -1,11 +1,28 @@
 # backend/routes/doctor.py
 from flask import Blueprint, request, jsonify
+from extensions import cache
 from datetime import date
 from decimal import Decimal
-from models import db, Appointment, Doctor, DoctorReport
+from sqlalchemy import String, func, or_
+
+from models import (
+    db,
+    Appointment,
+    Doctor,
+    DoctorAvailability,
+    Patient,
+    TreatmentRecord,
+    User,
+)
 from services.audit import add_audit_log, get_actor_user_id
+from services.authz import enforce_roles
 
 doctor_bp = Blueprint("doctor_bp", __name__)
+
+
+@doctor_bp.before_request
+def _doctor_role_guard():
+    return enforce_roles("doctor", "admin")
 
 
 def month_start_from_param(month_str):
@@ -32,6 +49,7 @@ def next_month_start(month_start):
 
 
 @doctor_bp.route("/api/doctor/by-user/<int:user_id>", methods=["GET"])
+@cache.cached(timeout=180)
 def get_doctor_profile_by_user(user_id):
     doc = Doctor.query.filter_by(user_id=user_id).first()
     if not doc:
@@ -53,7 +71,177 @@ def get_doctor_profile_by_user(user_id):
     )
 
 
+@doctor_bp.route("/api/doctor/<int:doctor_id>/assigned-patients", methods=["GET"])
+@cache.cached(timeout=120, query_string=True)
+def doctor_assigned_patients(doctor_id):
+    doc = Doctor.query.get(doctor_id)
+    if not doc:
+        return jsonify({"msg": "doctor not found"}), 404
+
+    search = (request.args.get("q") or "").strip()
+
+    rows = (
+        db.session.query(
+            Patient.id.label("patient_id"),
+            User.username.label("patient_name"),
+            User.email.label("patient_email"),
+            Patient.dob.label("dob"),
+            func.count(Appointment.id).label("total_appointments"),
+            func.max(Appointment.date).label("last_visit_date"),
+            func.count(TreatmentRecord.id).label("treatment_records"),
+        )
+        .join(Appointment, Appointment.patient_id == Patient.id)
+        .join(User, User.id == Patient.user_id)
+        .outerjoin(TreatmentRecord, TreatmentRecord.appointment_id == Appointment.id)
+        .filter(Appointment.doctor_id == doctor_id)
+    )
+
+    if search:
+        like_q = f"%{search}%"
+        rows = rows.filter(
+            or_(
+                User.username.ilike(like_q),
+                User.email.ilike(like_q),
+                func.cast(Patient.id, String).ilike(like_q),
+            )
+        )
+
+    rows = (
+        rows.group_by(Patient.id, User.username, User.email, Patient.dob)
+        .order_by(func.max(Appointment.date).desc(), User.username.asc())
+        .all()
+    )
+
+    return (
+        jsonify(
+            [
+                {
+                    "patient_id": int(row.patient_id),
+                    "patient_name": row.patient_name,
+                    "patient_email": row.patient_email,
+                    "dob": row.dob.isoformat() if row.dob else None,
+                    "total_appointments": int(row.total_appointments or 0),
+                    "treatment_records": int(row.treatment_records or 0),
+                    "last_visit_date": (
+                        row.last_visit_date.isoformat() if row.last_visit_date else None
+                    ),
+                }
+                for row in rows
+            ]
+        ),
+        200,
+    )
+
+
+@doctor_bp.route("/api/doctor/<int:doctor_id>/dashboard/overview", methods=["GET"])
+@cache.cached(timeout=90)
+def doctor_dashboard_overview(doctor_id):
+    doc = Doctor.query.get(doctor_id)
+    if not doc:
+        return jsonify({"msg": "doctor not found"}), 404
+
+    upcoming = (
+        Appointment.query.filter(
+            Appointment.doctor_id == doctor_id,
+            Appointment.status.in_(["booked", "scheduled"]),
+        )
+        .order_by(Appointment.date.asc(), Appointment.time_slot.asc())
+        .limit(6)
+        .all()
+    )
+
+    recent_history = (
+        db.session.query(Appointment, TreatmentRecord)
+        .outerjoin(TreatmentRecord, TreatmentRecord.appointment_id == Appointment.id)
+        .filter(Appointment.doctor_id == doctor_id)
+        .order_by(Appointment.date.desc(), Appointment.time_slot.desc())
+        .limit(6)
+        .all()
+    )
+
+    assigned = (
+        db.session.query(
+            Patient.id.label("patient_id"),
+            User.username.label("patient_name"),
+            func.count(Appointment.id).label("visit_count"),
+        )
+        .join(Appointment, Appointment.patient_id == Patient.id)
+        .join(User, User.id == Patient.user_id)
+        .filter(Appointment.doctor_id == doctor_id)
+        .group_by(Patient.id, User.username)
+        .order_by(func.count(Appointment.id).desc(), User.username.asc())
+        .limit(6)
+        .all()
+    )
+
+    availability_rows = (
+        DoctorAvailability.query.filter(
+            DoctorAvailability.doctor_id == doctor_id,
+            DoctorAvailability.is_available.is_(True),
+            DoctorAvailability.is_booked.is_(False),
+        )
+        .order_by(DoctorAvailability.date.asc(), DoctorAvailability.time_slot.asc())
+        .limit(6)
+        .all()
+    )
+
+    return (
+        jsonify(
+            {
+                "doctor": {
+                    "doctor_id": doc.id,
+                    "name": doc.user.username if doc.user else None,
+                    "specialization": (
+                        doc.specialization.name if doc.specialization else None
+                    ),
+                },
+                "upcoming_appointments": [
+                    {
+                        "appointment_id": a.id,
+                        "date": a.date.isoformat() if a.date else None,
+                        "time_slot": a.time_slot,
+                        "status": a.status,
+                        "patient_name": (
+                            a.patient.user.username if a.patient and a.patient.user else None
+                        ),
+                    }
+                    for a in upcoming
+                ],
+                "assigned_records": [
+                    {
+                        "patient_id": int(row.patient_id),
+                        "patient_name": row.patient_name,
+                        "visit_count": int(row.visit_count or 0),
+                    }
+                    for row in assigned
+                ],
+                "recent_history": [
+                    {
+                        "appointment_id": a.id,
+                        "date": a.date.isoformat() if a.date else None,
+                        "patient_name": (
+                            a.patient.user.username if a.patient and a.patient.user else None
+                        ),
+                        "status": a.status,
+                        "diagnosis": tr.diagnosis if tr else None,
+                        "prescriptions": tr.prescriptions if tr else None,
+                    }
+                    for a, tr in recent_history
+                ],
+                "availability": [
+                    {
+                        "date": row.date.isoformat() if row.date else None,
+                        "time_slot": row.time_slot,
+                    }
+                    for row in availability_rows
+                ],
+            }
+        ),
+        200,
+    )
+
 @doctor_bp.route("/api/doctor/<int:doctor_id>/payments/overview", methods=["GET"])
+@cache.cached(timeout=120, query_string=True)
 def doctor_payments_overview(doctor_id):
     doc = Doctor.query.get(doctor_id)
     if not doc:
@@ -91,14 +279,6 @@ def doctor_payments_overview(doctor_id):
     consult_fee = Decimal(str(doc.consult_fee or 0))
     estimated_revenue = consult_fee * Decimal(completed_count)
 
-    latest_report = (
-        DoctorReport.query.filter(
-            DoctorReport.doctor_id == doctor_id, DoctorReport.month == month_start
-        )
-        .order_by(DoctorReport.created_at.desc())
-        .first()
-    )
-
     return (
         jsonify(
             {
@@ -113,54 +293,14 @@ def doctor_payments_overview(doctor_id):
                 "booked_appointments": booked_count,
                 "cancelled_appointments": cancelled_count,
                 "estimated_revenue": str(estimated_revenue),
-                "latest_saved_report": (
-                    {
-                        "report_id": latest_report.id,
-                        "total_appointments": latest_report.total_appointments,
-                        "total_revenue": str(latest_report.total_revenue),
-                        "created_at": (
-                            latest_report.created_at.isoformat()
-                            if latest_report.created_at
-                            else None
-                        ),
-                    }
-                    if latest_report
-                    else None
-                ),
             }
         ),
         200,
     )
 
 
-@doctor_bp.route("/api/doctor/<int:doctor_id>/payments/history", methods=["GET"])
-def doctor_payments_history(doctor_id):
-    doc = Doctor.query.get(doctor_id)
-    if not doc:
-        return jsonify({"msg": "doctor not found"}), 404
-
-    reports = (
-        DoctorReport.query.filter_by(doctor_id=doctor_id)
-        .order_by(DoctorReport.month.desc())
-        .all()
-    )
-
-    out = []
-    for r in reports:
-        out.append(
-            {
-                "report_id": r.id,
-                "month": r.month.strftime("%Y-%m") if r.month else None,
-                "total_appointments": r.total_appointments,
-                "total_revenue": str(r.total_revenue),
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-        )
-
-    return jsonify(out), 200
-
-
 @doctor_bp.route("/api/doctor/<int:doctor_id>/payments/performance", methods=["GET"])
+@cache.cached(timeout=120, query_string=True)
 def doctor_payments_performance(doctor_id):
     doc = Doctor.query.get(doctor_id)
     if not doc:
@@ -216,73 +356,9 @@ def doctor_payments_performance(doctor_id):
     )
 
 
-@doctor_bp.route("/api/doctor/<int:doctor_id>/payments/generate", methods=["POST"])
-def doctor_generate_payment_snapshot(doctor_id):
-    doc = Doctor.query.get(doctor_id)
-    if not doc:
-        return jsonify({"msg": "doctor not found"}), 404
-
-    data = request.get_json() or {}
-    month_str = data.get("month")
-
-    try:
-        month_start = month_start_from_param(month_str)
-    except ValueError:
-        return jsonify({"error": "month must be in YYYY-MM format"}), 400
-
-    month_end = next_month_start(month_start)
-
-    completed_count = Appointment.query.filter(
-        Appointment.doctor_id == doctor_id,
-        Appointment.status == "completed",
-        Appointment.date >= month_start,
-        Appointment.date < month_end,
-    ).count()
-
-    consult_fee = Decimal(str(doc.consult_fee or 0))
-    total_revenue = consult_fee * Decimal(completed_count)
-
-    report = DoctorReport.query.filter_by(
-        doctor_id=doctor_id, month=month_start
-    ).first()
-    if report:
-        report.total_appointments = completed_count
-        report.total_revenue = total_revenue
-    else:
-        report = DoctorReport(
-            doctor_id=doctor_id,
-            month=month_start,
-            total_appointments=completed_count,
-            total_revenue=total_revenue,
-            generated_path=None,
-        )
-        db.session.add(report)
-
-    add_audit_log(
-        user_id=get_actor_user_id(default_user_id=doc.user_id),
-        action="doctor_generate_payment_snapshot",
-        entity="DoctorReport",
-        details=f"doctor_id={doctor_id}, month={month_start.strftime('%Y-%m')}, completed={completed_count}, total_revenue={total_revenue}",
-    )
-    db.session.commit()
-
-    return (
-        jsonify(
-            {
-                "msg": "payment snapshot saved",
-                "report": {
-                    "report_id": report.id,
-                    "month": report.month.strftime("%Y-%m"),
-                    "total_appointments": report.total_appointments,
-                    "total_revenue": str(report.total_revenue),
-                },
-            }
-        ),
-        200,
-    )
-
 
 @doctor_bp.route("/api/appointment/<int:appointment_id>/view_status", methods=["GET"])
+@cache.cached(timeout=90)
 def view_appointment_status(appointment_id):
     appt = Appointment.query.get(appointment_id)
     if not appt:
@@ -316,6 +392,7 @@ def update_appointment_status(appointment_id):
         details=f"appointment_id={appt.id}, doctor_id={appt.doctor_id}, patient_id={appt.patient_id}, status={new_status}",
     )
     db.session.commit()
+    cache.clear()
     return (
         jsonify(
             {"msg": "updated", "appointment_id": appointment_id, "status": new_status}

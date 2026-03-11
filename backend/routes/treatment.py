@@ -1,8 +1,10 @@
 # backend/routes/treatment.py
 from flask import Blueprint, request, jsonify
+from extensions import cache
 from models import db, Appointment, TreatmentRecord, Doctor
 from sqlalchemy.exc import IntegrityError
 from services.audit import add_audit_log, get_actor_user_id
+from services.authz import require_roles
 
 treatment_bp = Blueprint("treatment_bp", __name__)
 
@@ -10,6 +12,8 @@ treatment_bp = Blueprint("treatment_bp", __name__)
 @treatment_bp.route(
     "/api/treatment/view_treatment/<int:appointment_id>", methods=["GET"]
 )
+@require_roles("doctor", "patient", "admin")
+@cache.cached(timeout=120)
 def view_treatment_record(appointment_id):
     tr = TreatmentRecord.query.filter_by(appointment_id=appointment_id).first()
     if not tr:
@@ -32,6 +36,7 @@ def view_treatment_record(appointment_id):
 
 
 @treatment_bp.route("/api/treatment/create/<int:appointment_id>", methods=["POST"])
+@require_roles("doctor", "admin")
 def create_treatment_for_appointment(appointment_id):
 
     appt = Appointment.query.get(appointment_id)
@@ -65,6 +70,7 @@ def create_treatment_for_appointment(appointment_id):
     )
     try:
         db.session.commit()
+        cache.clear()
     except IntegrityError:
         db.session.rollback()
         return jsonify({"msg": "constraint conflict while creating treatment"}), 409
@@ -72,6 +78,7 @@ def create_treatment_for_appointment(appointment_id):
 
 
 @treatment_bp.route("/api/treatment/prescription/<int:appointment_id>", methods=["PUT"])
+@require_roles("doctor", "admin")
 def upsert_prescription_for_completed_appointment(appointment_id):
     appt = Appointment.query.get(appointment_id)
     if not appt:
@@ -99,6 +106,7 @@ def upsert_prescription_for_completed_appointment(appointment_id):
             details=f"appointment_id={appointment_id}, treatment_id={tr.id}",
         )
         db.session.commit()
+        cache.clear()
         return jsonify({"msg": "prescription updated", "treatment_id": tr.id}), 200
 
     tr = TreatmentRecord(
@@ -117,6 +125,7 @@ def upsert_prescription_for_completed_appointment(appointment_id):
     )
     try:
         db.session.commit()
+        cache.clear()
     except IntegrityError:
         db.session.rollback()
         return jsonify({"msg": "constraint conflict while saving prescription"}), 409

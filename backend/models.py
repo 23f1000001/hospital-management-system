@@ -45,7 +45,7 @@ class UserRole(BaseModel):
     __tablename__ = "user_roles"
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     role_id = db.Column(db.Integer, db.ForeignKey("role.id"), nullable=False)
-    # __table_args__ = (db.UniqueConstraint('user_id', 'role_id', name='uix_user_role'),)
+    
 
 
 class Specialization(BaseModel):
@@ -60,7 +60,8 @@ class Doctor(BaseModel):
     specialization_id = db.Column(
         db.Integer, db.ForeignKey("specialization.id"), nullable=False, index=True
     )
-    bio = db.Column(db.Text, nullable=True)
+    profile = db.Column(db.Text, nullable=True)
+    description = db.Column(db.Text, nullable=True)
     consult_fee = db.Column(db.Numeric(10, 2), default=Decimal("0.00"), nullable=False)
     active = db.Column(db.Boolean, default=True)
     user = db.relationship("User", backref=db.backref("doctor", uselist=False))

@@ -153,8 +153,9 @@ onMounted(async () => {
     <label>Month:</label>
     <input type="month" v-model="month" @change="onMonthChange" />
 
-    <button @click="refreshAll" :disabled="loading">Refresh</button>
+    <button class="btn btn-secondary btn-sm" @click="refreshAll" :disabled="loading">Refresh</button>
     <button
+      class="btn"
       @click="generateMonthlySnapshot"
       :disabled="loading || !selectedDoctorId"
     >

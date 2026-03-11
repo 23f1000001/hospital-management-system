@@ -1,20 +1,61 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 
-const DoctorId = 1; // temporary doctor profile id for local testing
-const appointments = ref([]); // raw backend appointments for this doctor
-const treatmentByAppointment = ref({}); // map: appointment_id -> treatment object or null
+const apiBase = "http://127.0.0.1:5000";
+const doctorId = ref(null);
+const appointments = ref([]);
+const treatmentByAppointment = ref({});
 const loading = ref(false);
 const errorMessage = ref("");
 
 const showPrescriptionModal = ref(false);
 const selectedAppointmentId = ref(null);
+const focusedAppointmentId = ref(null);
 const prescriptionForm = ref({
   prescriptions: "",
   notes: "",
 });
 
-// Show only completed appointments for prescription add/update workflow.
+function getLoggedInUser() {
+  const raw = localStorage.getItem("user");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveDoctorId() {
+  const user = getLoggedInUser();
+  if (!user?.id) {
+    errorMessage.value = "User session not found. Please login again.";
+    return false;
+  }
+
+  if (user.doctor_id) {
+    doctorId.value = Number(user.doctor_id);
+    return true;
+  }
+
+  try {
+    const res = await fetch(`${apiBase}/api/doctor/by-user/${user.id}`);
+    const data = await res.json();
+    if (!res.ok || !data?.doctor_id) {
+      errorMessage.value =
+        data?.error || data?.msg || "Doctor profile not found for current user";
+      return false;
+    }
+    doctorId.value = Number(data.doctor_id);
+    const nextUser = { ...user, doctor_id: doctorId.value };
+    localStorage.setItem("user", JSON.stringify(nextUser));
+    return true;
+  } catch {
+    errorMessage.value = "Failed to resolve doctor profile";
+    return false;
+  }
+}
+
 const completedAppointments = computed(() => {
   return appointments.value
     .filter((appt) => appt.status === "completed")
@@ -23,13 +64,30 @@ const completedAppointments = computed(() => {
     );
 });
 
+const existingPrescriptionCount = computed(
+  () => completedAppointments.value.filter((appt) => hasTreatment(appt.id)).length,
+);
+
+const focusedAppointment = computed(() => {
+  if (!focusedAppointmentId.value) return null;
+  return (
+    completedAppointments.value.find(
+      (appt) => appt.id === focusedAppointmentId.value,
+    ) || null
+  );
+});
+
+const focusedTreatment = computed(() => {
+  if (!focusedAppointment.value) return null;
+  return treatmentByAppointment.value[focusedAppointment.value.id] || null;
+});
+
 async function fetchDoctorAppointments() {
+  if (!doctorId.value) return;
   loading.value = true;
   errorMessage.value = "";
   try {
-    const res = await fetch(
-      `http://127.0.0.1:5000/api/appointment/list/doctor/${DoctorId}`,
-    );
+    const res = await fetch(`${apiBase}/api/appointment/list/doctor/${doctorId.value}`);
     const data = await res.json();
     if (!res.ok) {
       errorMessage.value =
@@ -38,15 +96,17 @@ async function fetchDoctorAppointments() {
     }
 
     appointments.value = data;
+    if (!focusedAppointmentId.value && data.length) {
+      focusedAppointmentId.value = data[0].id;
+    }
     await fetchTreatmentFlagsForCompletedAppointments();
-  } catch (err) {
+  } catch {
     errorMessage.value = "An error occurred while fetching prescriptions view";
   } finally {
     loading.value = false;
   }
 }
 
-// For each completed appointment, fetch existing treatment if present.
 async function fetchTreatmentFlagsForCompletedAppointments() {
   const map = {};
   for (const appt of completedAppointments.value) {
@@ -56,8 +116,6 @@ async function fetchTreatmentFlagsForCompletedAppointments() {
       );
       if (res.ok) {
         map[appt.id] = await res.json();
-      } else if (res.status === 404) {
-        map[appt.id] = null;
       } else {
         map[appt.id] = null;
       }
@@ -71,6 +129,10 @@ async function fetchTreatmentFlagsForCompletedAppointments() {
 
 function hasTreatment(apptId) {
   return !!treatmentByAppointment.value[apptId];
+}
+
+function focusAppointment(apptId) {
+  focusedAppointmentId.value = apptId;
 }
 
 function openPrescriptionModal(appt) {
@@ -103,71 +165,119 @@ async function savePrescription() {
 
     const data = await res.json();
     if (!res.ok) {
-      errorMessage.value =
-        data.error || data.msg || "Failed to save prescription";
+      errorMessage.value = data.error || data.msg || "Failed to save prescription";
       return;
     }
 
     showPrescriptionModal.value = false;
     await fetchDoctorAppointments();
-  } catch (err) {
+  } catch {
     errorMessage.value = "An error occurred while saving prescription";
   }
 }
 
 onMounted(() => {
-  fetchDoctorAppointments();
+  resolveDoctorId().then((ok) => {
+    if (ok) fetchDoctorAppointments();
+  });
 });
 </script>
 
 <template>
-  <div>
-    <h1>Doctor Prescriptions View</h1>
-    <p>
-      This page shows completed appointments where doctor can add or update
-      prescriptions.
-    </p>
-
-    <p v-if="loading">Loading completed appointments...</p>
-    <p v-else-if="errorMessage">{{ errorMessage }}</p>
-    <p v-else-if="!completedAppointments.length">
-      No completed appointments found.
-    </p>
-
-    <ul v-else>
-      <li v-for="appt in completedAppointments" :key="appt.id">
-        Appointment #{{ appt.id }} with Patient {{ appt.patient_id }} on
-        {{ appt.date }} at {{ appt.time_slot }} - Status: {{ appt.status }}
-
-        <button @click="openPrescriptionModal(appt)">
-          {{
-            hasTreatment(appt.id) ? "Update Prescription" : "Add Prescription"
-          }}
-        </button>
-      </li>
-    </ul>
-
-    <button @click="fetchDoctorAppointments">Refresh</button>
-
-    <div v-if="showPrescriptionModal">
-      <h2>Prescription Form</h2>
-      <form @submit.prevent="savePrescription">
-        <input
-          v-model="prescriptionForm.prescriptions"
-          placeholder="Prescriptions"
-          required
-        />
-        <input
-          v-model="prescriptionForm.notes"
-          placeholder="Notes (optional)"
-        />
-        <button type="submit">Save Prescription</button>
-        <button type="button" @click="showPrescriptionModal = false">
-          Cancel
-        </button>
-      </form>
+  <section class="hms-page">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <div>
+        <h1 class="h5 mb-1">Update Prescriptions</h1>
+        <p class="text-muted mb-0">Add or update medication notes for completed visits.</p>
+      </div>
+      <button class="btn btn-secondary btn-sm" @click="fetchDoctorAppointments">Refresh</button>
     </div>
-  </div>
+
+    <p v-if="loading" class="text-muted">Loading completed appointments...</p>
+    <p v-else-if="errorMessage" class="text-danger">{{ errorMessage }}</p>
+
+    <div class="row g-3" v-else>
+      <div class="col-12 col-lg-8">
+        <div class="card">
+          <div class="card-body">
+            <h2 class="h6 mb-3">Completed Appointments</h2>
+            <p v-if="!completedAppointments.length" class="text-muted small mb-0">No completed appointments found.</p>
+
+            <div
+              v-for="appt in completedAppointments"
+              :key="appt.id"
+              class="border rounded p-2 mb-2"
+              :class="{ 'border-primary': focusedAppointmentId === appt.id }"
+              role="button"
+              @click="focusAppointment(appt.id)"
+            >
+              <div class="d-flex flex-wrap justify-content-between gap-2">
+                <div>
+                  <div class="fw-semibold">Appointment #{{ appt.id }}</div>
+                  <div class="small text-muted">
+                    {{ appt.patient_name || `Patient #${appt.patient_id}` }} · {{ appt.patient_email || "No email" }}
+                  </div>
+                  <div class="small text-muted">{{ appt.date }} {{ appt.time_slot }}</div>
+                </div>
+                <button class="btn btn-outline-primary btn-sm" @click.stop="openPrescriptionModal(appt)">
+                  {{ hasTreatment(appt.id) ? "Update Prescription" : "Add Prescription" }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-4">
+        <div class="card mb-3">
+          <div class="card-body">
+            <h2 class="h6 mb-2">Summary</h2>
+            <div class="d-flex flex-wrap gap-2">
+              <span class="badge text-bg-secondary">Completed: {{ completedAppointments.length }}</span>
+              <span class="badge text-bg-success">With Prescription: {{ existingPrescriptionCount }}</span>
+              <span class="badge text-bg-warning">Need Update: {{ completedAppointments.length - existingPrescriptionCount }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-body">
+            <h2 class="h6 mb-2">Selected Appointment</h2>
+            <div v-if="focusedAppointment" class="small">
+              <p class="mb-1"><strong>ID:</strong> #{{ focusedAppointment.id }}</p>
+              <p class="mb-1"><strong>Patient:</strong> {{ focusedAppointment.patient_name || focusedAppointment.patient_id }}</p>
+              <p class="mb-1"><strong>Email:</strong> {{ focusedAppointment.patient_email || '-' }}</p>
+              <p class="mb-1"><strong>Date/Slot:</strong> {{ focusedAppointment.date }} {{ focusedAppointment.time_slot }}</p>
+              <p class="mb-0"><strong>Prescription:</strong> {{ hasTreatment(focusedAppointment.id) ? 'Present' : 'Not added' }}</p>
+              <hr class="my-2" />
+              <p class="mb-1"><strong>Diagnosis:</strong> {{ focusedTreatment?.diagnosis || '-' }}</p>
+              <p class="mb-1"><strong>Current Prescriptions:</strong> {{ focusedTreatment?.prescriptions || '-' }}</p>
+              <p class="mb-0"><strong>Notes:</strong> {{ focusedTreatment?.notes || '-' }}</p>
+            </div>
+            <p v-else class="text-muted small mb-0">Select an appointment to inspect details.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showPrescriptionModal" class="card mt-3">
+      <div class="card-body">
+        <h2 class="h6">Prescription Form</h2>
+        <form @submit.prevent="savePrescription" class="row g-2">
+          <div class="col-12">
+            <input v-model="prescriptionForm.prescriptions" class="form-control" placeholder="Prescriptions" required />
+          </div>
+          <div class="col-12">
+            <input v-model="prescriptionForm.notes" class="form-control" placeholder="Notes (optional)" />
+          </div>
+          <div class="col-12 d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm">Save Prescription</button>
+            <button type="button" class="btn btn-secondary btn-sm" @click="showPrescriptionModal = false">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
 </template>
 
 <style scoped></style>

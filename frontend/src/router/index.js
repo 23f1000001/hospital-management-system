@@ -5,7 +5,6 @@ import Login from "@/pages/Login.vue";
 import Signup from "@/pages/Signup.vue";
 import AdminDoctorManagement from "@/pages/AdminDoctorManagement.vue";
 import AdminUserManagement from "@/pages/AdminUserManagement.vue";
-import AdminDoctorRecords from "@/pages/AdminDoctorRecords.vue";
 import AdminPatientRecords from "@/pages/AdminPatientRecords.vue";
 import AdminUnifiedTimeline from "@/pages/AdminUnifiedTimeline.vue";
 import AdminAuditLogs from "@/pages/AdminAuditLogs.vue";
@@ -18,7 +17,6 @@ import DoctorPayments from "@/pages/DoctorPayments.vue";
 import PatientBookAppointment from "@/pages/PatientBookAppointment.vue";
 import PatientAppointments from "@/pages/PatientAppointments.vue";
 import PatientTreatments from "@/pages/PatientTreatments.vue";
-import PatientPrescriptions from "@/pages/PatientPrescriptions.vue";
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -40,11 +38,6 @@ const router = createRouter({
       path: "/admin/user-management",
       name: "admin-user-management",
       component: AdminUserManagement,
-    },
-    {
-      path: "/admin/doctor-records",
-      name: "admin-doctor-records",
-      component: AdminDoctorRecords,
     },
     {
       path: "/admin/patient-records",
@@ -106,11 +99,6 @@ const router = createRouter({
       name: "patient-treatments",
       component: PatientTreatments,
     },
-    {
-      path: "/patient/prescriptions",
-      name: "patient-prescriptions",
-      component: PatientPrescriptions,
-    },
   ],
 });
 
@@ -118,8 +106,29 @@ router.beforeEach((to) => {
   const raw = localStorage.getItem("user");
   const isLoggedIn = !!raw;
 
+  let currentRole = "";
+  if (raw) {
+    try {
+      currentRole = (JSON.parse(raw)?.role || "").toLowerCase();
+    } catch {
+      currentRole = "";
+    }
+  }
+
   if (to.meta.requiresAuth && !isLoggedIn) {
     return { name: "login" };
+  }
+
+  if (to.path.startsWith("/admin") && currentRole !== "admin") {
+    return isLoggedIn ? { name: "home" } : { name: "login" };
+  }
+
+  if (to.path.startsWith("/doctor") && !["doctor", "admin"].includes(currentRole)) {
+    return isLoggedIn ? { name: "home" } : { name: "login" };
+  }
+
+  if (to.path.startsWith("/patient") && !["patient", "admin"].includes(currentRole)) {
+    return isLoggedIn ? { name: "home" } : { name: "login" };
   }
 
   if (to.name === "login" && isLoggedIn) {

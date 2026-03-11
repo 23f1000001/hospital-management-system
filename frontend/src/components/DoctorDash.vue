@@ -1,259 +1,203 @@
 <script setup>
+import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 const router = useRouter();
+const apiBase = "http://localhost:5000";
 
-const actionCards = [
-  {
-    title: "Manage Availabilities",
-    subtitle: "Set open slots and booking windows",
-    route: "/doctor/availabilities",
-    tone: "teal",
-  },
-  {
-    title: "Upcoming Appointments",
-    subtitle: "Track today and upcoming patient flow",
-    route: "/doctor/appointments",
-    tone: "blue",
-  },
-  {
-    title: "Update Prescriptions",
-    subtitle: "Add or revise medication advice",
-    route: "/doctor/prescriptions",
-    tone: "amber",
-  },
-  {
-    title: "Treatment History",
-    subtitle: "Review diagnosis and clinical notes",
-    route: "/doctor/treatments",
-    tone: "rose",
-  },
+const loading = ref(false);
+const errorMessage = ref("");
+const doctorMeta = ref({ name: "", specialization: "" });
+const upcomingAppointments = ref([]);
+const assignedRecords = ref([]);
+const recentHistory = ref([]);
+const availability = ref([]);
+const navRows = [
+  { label: "Upcoming Appointments", route: "/doctor/appointments" },
+  { label: "Assigned Records", route: "/doctor/treatments" },
+  { label: "Update Prescriptions", route: "/doctor/prescriptions" },
+  { label: "Manage Availability", route: "/doctor/availabilities" },
+  { label: "Payments", route: "/doctor/payments" },
 ];
 
 const openRoute = (route) => {
   router.push(route);
 };
+
+function getLoggedInUser() {
+  const raw = localStorage.getItem("user");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveDoctorId() {
+  const user = getLoggedInUser();
+  if (!user?.id) return null;
+  if (user.doctor_id) return Number(user.doctor_id);
+
+  const res = await fetch(`${apiBase}/api/doctor/by-user/${user.id}`);
+  const data = await res.json();
+  if (!res.ok || !data?.doctor_id) return null;
+
+  const nextUser = { ...user, doctor_id: Number(data.doctor_id) };
+  localStorage.setItem("user", JSON.stringify(nextUser));
+  return Number(data.doctor_id);
+}
+
+async function fetchDashboard() {
+  loading.value = true;
+  errorMessage.value = "";
+  try {
+    const doctorId = await resolveDoctorId();
+    if (!doctorId) {
+      errorMessage.value = "Doctor profile missing";
+      return;
+    }
+    const res = await fetch(`${apiBase}/api/doctor/${doctorId}/dashboard/overview`);
+    const data = await res.json();
+    if (!res.ok) {
+      errorMessage.value = data.error || data.msg || "Failed to load doctor dashboard";
+      return;
+    }
+
+    doctorMeta.value = data.doctor || doctorMeta.value;
+    upcomingAppointments.value = Array.isArray(data.upcoming_appointments)
+      ? data.upcoming_appointments
+      : [];
+    assignedRecords.value = Array.isArray(data.assigned_records)
+      ? data.assigned_records
+      : [];
+    recentHistory.value = Array.isArray(data.recent_history)
+      ? data.recent_history
+      : [];
+    availability.value = Array.isArray(data.availability) ? data.availability : [];
+  } catch {
+    errorMessage.value = "Unable to load dashboard data";
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(fetchDashboard);
 </script>
 
 <template>
-  <section class="doctor-shell">
-    <div class="ambient-layer" aria-hidden="true"></div>
-
-    <header class="hero-card">
-      <p class="kicker">Clinician Workspace</p>
-      <h1>Doctor Dashboard</h1>
-      <p class="hero-copy">
-        Manage appointments, treatment updates, prescriptions, and payouts from
-        one focused control center.
-      </p>
+  <section class="hms-page">
+    <header class="card mb-3">
+      <div class="card-body">
+        <h2 class="h5 mb-1">Doctor Dashboard</h2>
+        <p class="text-muted mb-2">{{ doctorMeta.name || "Doctor" }} - {{ doctorMeta.specialization || "General" }}</p>
+      </div>
     </header>
 
-    <div class="actions-grid">
+    <p v-if="loading" class="text-muted">Loading dashboard...</p>
+    <p v-if="errorMessage" class="text-danger">{{ errorMessage }}</p>
+
+    <div class="card mb-3">
+      <div class="card-body">
+        <h3 class="h6">Quick Navigation</h3>
+        <div class="list-group">
       <button
-        v-for="card in actionCards"
-        :key="card.route"
-        class="action-card"
-        :class="`tone-${card.tone}`"
-        @click="openRoute(card.route)"
+        v-for="row in navRows"
+        :key="row.route"
+        class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
+        @click="openRoute(row.route)"
       >
-        <span class="card-title">{{ card.title }}</span>
-        <span class="card-subtitle">{{ card.subtitle }}</span>
+        <span>{{ row.label }}</span>
+        <span class="text-muted">></span>
       </button>
+        </div>
+      </div>
     </div>
 
-    <div class="scratch-row">
-      <button class="scratch-button" @click="openRoute('/doctor/payments')">
-        Payments and Performance (Scratch Practice)
-      </button>
-    </div>
+    <article class="card mb-3">
+      <div class="card-body">
+      <h3 class="h6">Upcoming Appointments</h3>
+      <div class="table-responsive">
+      <table class="table table-sm">
+        <thead>
+          <tr><th>#</th><th>Patient</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr v-if="!upcomingAppointments.length"><td colspan="3">No upcoming appointments</td></tr>
+          <tr v-for="appt in upcomingAppointments" :key="appt.appointment_id">
+            <td>{{ appt.appointment_id }}</td>
+            <td>{{ appt.patient_name || "-" }}</td>
+            <td>{{ appt.status }}</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      </div>
+    </article>
+
+    <article class="card mb-3">
+      <div class="card-body">
+      <h3 class="h6">Assigned Records</h3>
+      <div class="table-responsive">
+      <table class="table table-sm">
+        <thead>
+          <tr><th>Patient</th><th>Visits</th></tr>
+        </thead>
+        <tbody>
+          <tr v-if="!assignedRecords.length"><td colspan="2">No assigned records</td></tr>
+          <tr v-for="row in assignedRecords" :key="row.patient_id">
+            <td>{{ row.patient_name || `#${row.patient_id}` }}</td>
+            <td>{{ row.visit_count }}</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      </div>
+    </article>
+
+    <article class="card mb-3">
+      <div class="card-body">
+      <h3 class="h6">Patient History</h3>
+      <div class="table-responsive">
+      <table class="table table-sm">
+        <thead>
+          <tr><th>ID</th><th>Status</th><th>Diagnosis</th></tr>
+        </thead>
+        <tbody>
+          <tr v-if="!recentHistory.length"><td colspan="3">No history rows</td></tr>
+          <tr v-for="row in recentHistory" :key="row.appointment_id">
+            <td>{{ row.appointment_id }}</td>
+            <td>{{ row.status }}</td>
+            <td>{{ row.diagnosis || "-" }}</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-body">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h3 class="h6 mb-0">Doctor Availability</h3>
+        <button class="btn btn-primary btn-sm" @click="openRoute('/doctor/availabilities')">Manage</button>
+      </div>
+      <div class="table-responsive">
+      <table class="table table-sm">
+        <thead>
+          <tr><th>Date</th><th>Morning</th><th>Evening</th></tr>
+        </thead>
+        <tbody>
+          <tr v-if="!availability.length"><td colspan="3">No open slots</td></tr>
+          <tr v-for="slot in availability" :key="`${slot.date}-${slot.time_slot}`">
+            <td>{{ slot.date }}</td>
+            <td>{{ slot.time_slot }}</td>
+            <td>Open</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      </div>
+    </article>
   </section>
 </template>
-
-<style scoped>
-.doctor-shell {
-  --bg-top: #f2f8f6;
-  --bg-bottom: #e6eef8;
-  --panel: #ffffffde;
-  --text-main: #18212b;
-  --text-soft: #5c6673;
-  --shadow-soft: 0 10px 26px rgba(21, 47, 76, 0.12);
-  --shadow-card: 0 8px 18px rgba(18, 41, 66, 0.1);
-  --radius-lg: 18px;
-  --radius-md: 14px;
-
-  position: relative;
-  overflow: hidden;
-  padding: 1.25rem;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(160deg, var(--bg-top), var(--bg-bottom));
-  color: var(--text-main);
-  font-family: "Sora", "Manrope", "Segoe UI", sans-serif;
-}
-
-.ambient-layer {
-  position: absolute;
-  inset: -40% -30% auto auto;
-  width: 380px;
-  height: 380px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgba(11, 153, 142, 0.2),
-    rgba(11, 153, 142, 0)
-  );
-  pointer-events: none;
-}
-
-.hero-card {
-  position: relative;
-  z-index: 1;
-  background: var(--panel);
-  border: 1px solid rgba(23, 56, 81, 0.08);
-  border-radius: var(--radius-lg);
-  padding: 1.15rem;
-  box-shadow: var(--shadow-soft);
-  animation: fade-slide 320ms ease-out;
-}
-
-.kicker {
-  margin: 0;
-  font-size: 0.72rem;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: #0b998e;
-  font-weight: 700;
-}
-
-h1 {
-  margin: 0.4rem 0 0.25rem;
-  font-size: clamp(1.35rem, 2vw, 1.9rem);
-  line-height: 1.2;
-}
-
-.hero-copy {
-  margin: 0;
-  color: var(--text-soft);
-  font-size: 0.95rem;
-  max-width: 64ch;
-}
-
-.actions-grid {
-  position: relative;
-  z-index: 1;
-  margin-top: 1rem;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.75rem;
-}
-
-.action-card {
-  text-align: left;
-  border: none;
-  border-radius: var(--radius-md);
-  padding: 0.95rem;
-  cursor: pointer;
-  box-shadow: var(--shadow-card);
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease,
-    filter 160ms ease;
-  color: #112130;
-  background: #ffffff;
-}
-
-.action-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(14, 39, 62, 0.16);
-  filter: saturate(1.05);
-}
-
-.action-card:active {
-  transform: translateY(0);
-}
-
-.card-title {
-  display: block;
-  font-weight: 700;
-  font-size: 0.96rem;
-}
-
-.card-subtitle {
-  display: block;
-  margin-top: 0.3rem;
-  color: #4f5f70;
-  font-size: 0.84rem;
-}
-
-.tone-teal {
-  background: linear-gradient(145deg, #e9fbf8, #d9f4f0);
-}
-
-.tone-blue {
-  background: linear-gradient(145deg, #eaf3ff, #dce9ff);
-}
-
-.tone-amber {
-  background: linear-gradient(145deg, #fff7e8, #ffefcf);
-}
-
-.tone-rose {
-  background: linear-gradient(145deg, #fff0f1, #ffe0e5);
-}
-
-.scratch-row {
-  position: relative;
-  z-index: 1;
-  margin-top: 0.8rem;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.scratch-button {
-  border: 1px dashed rgba(17, 33, 48, 0.35);
-  background: #ffffffb3;
-  color: #1b2f42;
-  border-radius: 10px;
-  padding: 0.55rem 0.8rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.scratch-button:hover {
-  background: #fff;
-  border-color: rgba(17, 33, 48, 0.7);
-}
-
-@keyframes fade-slide {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@media (max-width: 6400px) {
-  .doctor-shell {
-    padding: 0.9rem;
-  }
-
-  .hero-card {
-    padding: 0.95rem;
-  }
-
-  .scratch-row {
-    justify-content: stretch;
-  }
-
-  .scratch-button {
-    width: 100%;
-  }
-}
-</style>

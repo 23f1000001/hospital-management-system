@@ -122,6 +122,30 @@ function treatmentFor(appointmentId) {
   return treatmentByAppointment.value[appointmentId] || null;
 }
 
+function statusBadgeClass(status) {
+  if (status === "completed") return "text-bg-success";
+  if (status === "cancelled") return "text-bg-danger";
+  return "text-bg-secondary";
+}
+
+function rowClass(status) {
+  if (status === "completed") return "table-success";
+  if (status === "cancelled") return "table-danger";
+  return "table-secondary";
+}
+
+function canSetCompleted(appt) {
+  return ["booked", "scheduled"].includes(appt.status);
+}
+
+function canSetCancelled(appt) {
+  return ["booked", "scheduled"].includes(appt.status);
+}
+
+function canEditPrescription(appt) {
+  return appt.status === "completed";
+}
+
 const filteredAppointments = computed(() => {
   return [...appointments.value]
     .filter((appt) =>
@@ -226,7 +250,7 @@ async function refreshAll() {
     await fetchAllAppointments();
     await enrichTreatments();
   } catch (err) {
-    errorMessage.value = err?.message || "Failed to load unified timeline";
+    errorMessage.value = err?.message || "Failed to load appointment logs";
   } finally {
     loading.value = false;
   }
@@ -239,7 +263,7 @@ onMounted(async () => {
 
 <template>
   <section>
-    <h1>Admin Unified Timeline</h1>
+    <h1>Appointment Logs</h1>
     <p>
       Single table view for doctor-patient appointments with quick status and
       prescription actions.
@@ -281,9 +305,9 @@ onMounted(async () => {
       </option>
     </select>
 
-    <button @click="refreshAll" :disabled="loading">Refresh</button>
+    <button class="btn btn-secondary btn-sm" @click="refreshAll" :disabled="loading">Refresh</button>
 
-    <table v-if="!loading && filteredAppointments.length">
+    <table v-if="!loading && filteredAppointments.length" class="table table-sm table-striped align-middle">
       <thead>
         <tr>
           <th>ID</th>
@@ -297,37 +321,60 @@ onMounted(async () => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="appt in filteredAppointments" :key="appt.id">
+        <tr
+          v-for="appt in filteredAppointments"
+          :key="appt.id"
+          :class="rowClass(appt.status)"
+        >
           <td>#{{ appt.id }}</td>
           <td>{{ doctorName(appt.doctor_id) }}</td>
           <td>{{ patientName(appt.patient_id) }}</td>
           <td>{{ appt.date }}</td>
           <td>{{ appt.time_slot }}</td>
-          <td>{{ appt.status }}</td>
+          <td>
+            <span class="badge" :class="statusBadgeClass(appt.status)">
+              {{ appt.status }}
+            </span>
+          </td>
           <td>
             <button
-              @click="updateAppointmentStatus(appt, 'booked')"
-              :disabled="loading"
-            >
-              Set Booked
-            </button>
-            <button
+              class="action-link-btn me-2"
+              :class="{ 'is-blocked': !canSetCompleted(appt) || loading }"
               @click="updateAppointmentStatus(appt, 'completed')"
-              :disabled="loading"
+              :disabled="!canSetCompleted(appt) || loading"
+              :title="
+                canSetCompleted(appt)
+                  ? 'Set appointment as completed'
+                  : 'Cancelled appointments cannot be marked completed'
+              "
             >
               Set Completed
             </button>
             <button
+              class="action-link-btn text-danger"
+              :class="{ 'is-blocked': !canSetCancelled(appt) || loading }"
               @click="updateAppointmentStatus(appt, 'cancelled')"
-              :disabled="loading"
+              :disabled="!canSetCancelled(appt) || loading"
+              :title="
+                canSetCancelled(appt)
+                  ? 'Cancel active appointment'
+                  : 'Completed appointments cannot be cancelled'
+              "
             >
               Set Cancelled
             </button>
           </td>
           <td>
             <button
+              class="action-link-btn"
+              :class="{ 'is-blocked': !canEditPrescription(appt) || loading }"
               @click="openPrescriptionModal(appt)"
-              :disabled="appt.status !== 'completed'"
+              :disabled="!canEditPrescription(appt) || loading"
+              :title="
+                canEditPrescription(appt)
+                  ? 'Add or edit prescription'
+                  : 'Prescription can be edited only after appointment is completed'
+              "
             >
               {{
                 hasTreatment(appt.id) ? "Edit Prescription" : "Add Prescription"
@@ -352,8 +399,8 @@ onMounted(async () => {
           v-model="prescriptionForm.notes"
           placeholder="Notes (optional)"
         />
-        <button type="submit">Save</button>
-        <button type="button" @click="showPrescriptionModal = false">
+        <button type="submit" class="btn">Save</button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="showPrescriptionModal = false">
           Cancel
         </button>
       </form>
@@ -361,4 +408,25 @@ onMounted(async () => {
   </section>
 </template>
 
-<style scoped></style>
+<style scoped>
+.action-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--bs-primary);
+  padding: 0;
+  text-decoration: none;
+}
+
+.action-link-btn:hover,
+.action-link-btn:focus-visible {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.action-link-btn.is-blocked {
+  color: var(--bs-danger);
+  cursor: not-allowed;
+  opacity: 1;
+  text-decoration: none;
+}
+</style>

@@ -19,17 +19,26 @@ const currentUser = computed(() => {
 
 const currentRole = computed(() => currentUser.value?.role || "");
 
-function logout() {
-  localStorage.removeItem("user");
-  router.push("/login");
+async function logout() {
+  try {
+    await fetch("http://127.0.0.1:5000/auth/logout", { method: "POST" });
+  } catch {
+    // Clear local state even if backend logout call fails.
+  } finally {
+    localStorage.removeItem("user");
+    router.push("/login");
+  }
 }
 </script>
 
 <template>
-  <section>
-    <h1>Home Page</h1>
+  <section class="hms-page">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <h1 class="h4 mb-0">Home</h1>
+      <button class="btn btn-outline-danger btn-sm" @click="logout">Logout</button>
+    </div>
 
-    <p v-if="currentUser">
+    <p v-if="currentUser" class="text-muted">
       Welcome, {{ currentUser.username }} ({{ currentRole }})
     </p>
 
@@ -46,10 +55,8 @@ function logout() {
     </div>
 
     <div v-else>
-      <p>No role found. Please log in again.</p>
+      <p class="text-muted">No role found. Please log in again.</p>
     </div>
-
-    <button @click="logout">Logout</button>
   </section>
 </template>
 

@@ -5,187 +5,95 @@ const apiBase = "http://127.0.0.1:5000";
 
 const loading = ref(false);
 const errorMessage = ref("");
-const successMessage = ref("");
 
-const users = ref([]);
 const patients = ref([]);
+const patientSearch = ref("");
 const selectedPatientId = ref("");
-const appointments = ref([]);
-const treatmentByAppointment = ref({});
+const selectedPatientDetails = ref(null);
+const historyRows = ref([]);
 
-const showPrescriptionModal = ref(false);
-const selectedAppointmentId = ref(null);
-const prescriptionForm = ref({ prescriptions: "", notes: "" });
+function calculateAgeYears(dob) {
+  if (!dob) return "-";
+  const birthDate = new Date(dob);
+  if (Number.isNaN(birthDate.getTime())) return "-";
 
-async function fetchUsers() {
-  const res = await fetch(`${apiBase}/api/admin/userinfo`);
-  const data = await res.json();
-  if (!res.ok)
-    throw new Error(data.error || data.msg || "Failed to fetch users");
-  users.value = Array.isArray(data) ? data : [];
-}
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  const birthdayNotReached =
+    monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate());
 
-async function buildPatientListFromUsers() {
-  const rows = await Promise.all(
-    users.value.map(async (u) => {
-      try {
-        const res = await fetch(`${apiBase}/api/patient/by-user/${u.user_id}`);
-        if (!res.ok) return null;
-        const data = await res.json();
-        return {
-          patient_id: data.patient_id,
-          user_id: u.user_id,
-          username: u.username,
-          email: u.email,
-        };
-      } catch {
-        return null;
-      }
-    }),
-  );
-
-  patients.value = rows.filter(Boolean);
-  if (!selectedPatientId.value && patients.value.length) {
-    selectedPatientId.value = String(patients.value[0].patient_id);
-  }
+  if (birthdayNotReached) age -= 1;
+  return age < 0 ? "-" : age;
 }
 
 async function fetchAppointmentsForSelectedPatient() {
   if (!selectedPatientId.value) {
-    appointments.value = [];
-    treatmentByAppointment.value = {};
+    historyRows.value = [];
+    selectedPatientDetails.value = null;
     return;
   }
 
-  const res = await fetch(
-    `${apiBase}/api/appointment/list/patient/${selectedPatientId.value}`,
-  );
+  const res = await fetch(`${apiBase}/api/admin/patient/${selectedPatientId.value}/history`);
   const data = await res.json();
   if (!res.ok)
     throw new Error(
-      data.error || data.msg || "Failed to fetch patient appointments",
+      data.error || data.msg || "Failed to fetch patient history",
     );
 
-  appointments.value = Array.isArray(data) ? data : [];
-  await enrichTreatments();
+  selectedPatientDetails.value = data.patient || null;
+  historyRows.value = Array.isArray(data.history) ? data.history : [];
 }
 
-async function enrichTreatments() {
-  const entries = await Promise.all(
-    appointments.value.map(async (appt) => {
-      try {
-        const res = await fetch(
-          `${apiBase}/api/treatment/view_treatment/${appt.id}`,
-        );
-        if (!res.ok) return [appt.id, null];
-        return [appt.id, await res.json()];
-      } catch {
-        return [appt.id, null];
-      }
-    }),
-  );
-  treatmentByAppointment.value = Object.fromEntries(entries);
-}
-
-const sortedAppointments = computed(() => {
-  return [...appointments.value].sort((a, b) =>
+const sortedHistory = computed(() => {
+  return [...historyRows.value].sort((a, b) =>
     `${b.date} ${b.time_slot}`.localeCompare(`${a.date} ${a.time_slot}`),
   );
 });
 
-function hasTreatment(appointmentId) {
-  return !!treatmentByAppointment.value[appointmentId];
-}
-
-function treatmentFor(appointmentId) {
-  return treatmentByAppointment.value[appointmentId] || null;
-}
-
-async function updateAppointmentStatus(appt, status) {
+async function fetchPatients() {
   loading.value = true;
   errorMessage.value = "";
-  successMessage.value = "";
 
   try {
-    const res = await fetch(
-      `${apiBase}/api/appointment/${appt.id}/update_status`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
-      },
-    );
+    const q = patientSearch.value.trim();
+    const path = q
+      ? `${apiBase}/api/admin/patients/search?q=${encodeURIComponent(q)}`
+      : `${apiBase}/api/admin/patients/search`;
+    const res = await fetch(path);
     const data = await res.json();
     if (!res.ok) {
-      errorMessage.value = data.error || data.msg || "Failed to update status";
+      errorMessage.value = data.error || data.msg || "Failed to fetch patients";
       return;
     }
 
-    successMessage.value = `Appointment #${appt.id} updated to ${status}.`;
-    await fetchAppointmentsForSelectedPatient();
-  } catch {
-    errorMessage.value = "An error occurred while updating appointment status";
-  } finally {
-    loading.value = false;
-  }
-}
-
-function openPrescriptionModal(appt) {
-  selectedAppointmentId.value = appt.id;
-  const existing = treatmentFor(appt.id);
-  prescriptionForm.value = {
-    prescriptions: existing?.prescriptions || "",
-    notes: existing?.notes || "",
-  };
-  showPrescriptionModal.value = true;
-}
-
-async function savePrescription() {
-  if (!selectedAppointmentId.value) return;
-
-  loading.value = true;
-  errorMessage.value = "";
-  successMessage.value = "";
-
-  try {
-    const res = await fetch(
-      `${apiBase}/api/treatment/prescription/${selectedAppointmentId.value}`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(prescriptionForm.value),
-      },
-    );
-    const data = await res.json();
-    if (!res.ok) {
-      errorMessage.value =
-        data.error || data.msg || "Failed to save prescription";
+    patients.value = Array.isArray(data) ? data : [];
+    if (!patients.value.length) {
+      selectedPatientId.value = "";
+      selectedPatientDetails.value = null;
+      historyRows.value = [];
       return;
     }
 
-    successMessage.value = data.msg || "Prescription saved";
-    showPrescriptionModal.value = false;
+    const selectedExists = patients.value.some(
+      (p) => String(p.patient_id) === selectedPatientId.value,
+    );
+    if (!selectedPatientId.value || !selectedExists) {
+      selectedPatientId.value = String(patients.value[0].patient_id);
+    }
     await fetchAppointmentsForSelectedPatient();
   } catch {
-    errorMessage.value = "An error occurred while saving prescription";
+    errorMessage.value = "An error occurred while fetching patients";
   } finally {
     loading.value = false;
   }
 }
 
 async function refreshAll() {
-  loading.value = true;
-  errorMessage.value = "";
-  successMessage.value = "";
-
   try {
-    await fetchUsers();
-    await buildPatientListFromUsers();
-    await fetchAppointmentsForSelectedPatient();
+    await fetchPatients();
   } catch (err) {
     errorMessage.value = err?.message || "Failed to load patient records";
-  } finally {
-    loading.value = false;
   }
 }
 
@@ -201,13 +109,20 @@ onMounted(async () => {
 <template>
   <section>
     <h1>Admin Patient Records</h1>
-    <p>
-      Inspect patient appointments and edit appointment status or prescriptions.
-    </p>
+    <p>Search patient profiles and inspect full treatment/visit history.</p>
 
     <p v-if="loading">Loading...</p>
     <p v-if="errorMessage">{{ errorMessage }}</p>
-    <p v-if="successMessage">{{ successMessage }}</p>
+
+    <div class="action-row">
+      <input
+        v-model="patientSearch"
+        placeholder="Search by patient name/email/id"
+      />
+      <button class="btn btn-secondary btn-sm" @click="fetchPatients" :disabled="loading">
+        Search
+      </button>
+    </div>
 
     <label>Patient:</label>
     <select v-model="selectedPatientId" @change="onPatientChange">
@@ -221,81 +136,48 @@ onMounted(async () => {
       </option>
     </select>
 
-    <button @click="refreshAll" :disabled="loading">Refresh</button>
+    <button class="btn btn-secondary btn-sm" @click="refreshAll" :disabled="loading">Refresh</button>
 
-    <table v-if="!loading && sortedAppointments.length">
+    <div v-if="selectedPatientDetails" class="hms-page">
+      <h3>Patient Details</h3>
+      <p><strong>Name:</strong> {{ selectedPatientDetails.username || "-" }}</p>
+      <p><strong>Email:</strong> {{ selectedPatientDetails.email || "-" }}</p>
+      <p><strong>Gender:</strong> {{ selectedPatientDetails.gender || "-" }}</p>
+      <p><strong>DOB:</strong> {{ selectedPatientDetails.dob || "-" }}</p>
+      <p><strong>Age:</strong> {{ calculateAgeYears(selectedPatientDetails.dob) }}</p>
+      <p><strong>Contact:</strong> {{ selectedPatientDetails.contact_number || "-" }}</p>
+    </div>
+
+    <table v-if="!loading && sortedHistory.length">
       <thead>
         <tr>
-          <th>ID</th>
+          <th>Appointment</th>
           <th>Doctor</th>
+          <th>Department</th>
           <th>Date</th>
           <th>Slot</th>
           <th>Status</th>
-          <th>Status Actions</th>
-          <th>Prescription</th>
+          <th>Diagnosis</th>
+          <th>Prescriptions</th>
+          <th>Notes</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="appt in sortedAppointments" :key="appt.id">
-          <td>#{{ appt.id }}</td>
-          <td>{{ appt.doctor_id }}</td>
+        <tr v-for="appt in sortedHistory" :key="appt.appointment_id">
+          <td>#{{ appt.appointment_id }}</td>
+          <td>{{ appt.doctor_name || `#${appt.doctor_id}` }}</td>
+          <td>{{ appt.doctor_specialization || "-" }}</td>
           <td>{{ appt.date }}</td>
           <td>{{ appt.time_slot }}</td>
           <td>{{ appt.status }}</td>
-          <td>
-            <button
-              @click="updateAppointmentStatus(appt, 'booked')"
-              :disabled="loading"
-            >
-              Set Booked
-            </button>
-            <button
-              @click="updateAppointmentStatus(appt, 'completed')"
-              :disabled="loading"
-            >
-              Set Completed
-            </button>
-            <button
-              @click="updateAppointmentStatus(appt, 'cancelled')"
-              :disabled="loading"
-            >
-              Set Cancelled
-            </button>
-          </td>
-          <td>
-            <button
-              @click="openPrescriptionModal(appt)"
-              :disabled="appt.status !== 'completed'"
-            >
-              {{
-                hasTreatment(appt.id) ? "Edit Prescription" : "Add Prescription"
-              }}
-            </button>
-          </td>
+          <td>{{ appt.diagnosis || "-" }}</td>
+          <td>{{ appt.prescriptions || "-" }}</td>
+          <td>{{ appt.notes || "-" }}</td>
         </tr>
       </tbody>
     </table>
 
-    <p v-else-if="!loading">No appointments for selected patient.</p>
-
-    <div v-if="showPrescriptionModal">
-      <h2>Prescription Editor</h2>
-      <form @submit.prevent="savePrescription">
-        <input
-          v-model="prescriptionForm.prescriptions"
-          placeholder="Prescriptions"
-          required
-        />
-        <input
-          v-model="prescriptionForm.notes"
-          placeholder="Notes (optional)"
-        />
-        <button type="submit">Save</button>
-        <button type="button" @click="showPrescriptionModal = false">
-          Cancel
-        </button>
-      </form>
-    </div>
+    <p v-else-if="!loading">No history rows for selected patient.</p>
   </section>
 </template>
 

@@ -1,21 +1,25 @@
 <script>
-import navbar from "@/components/navbar.vue";
-import footer from "@/components/footer.vue";
+import NavBar from "@/components/navbar.vue";
+import AppFooter from "@/components/footer.vue";
 export default {
   data() {
     return {};
   },
   components: {
-    navbar,
-    footer,
+    NavBar,
+    AppFooter,
   },
 };
 </script>
 
 <template>
-  <navbar />
-  <router-view />
-  <footer />
+  <div class="hms-shell">
+    <NavBar />
+    <main class="hms-main container-fluid px-3 px-md-4">
+      <router-view />
+    </main>
+    <AppFooter />
+  </div>
 </template>
 
 <style scoped></style>

@@ -1,9 +1,18 @@
 # backend/routes/availability.py
 from flask import Blueprint, request, jsonify, current_app
+from extensions import cache
 from datetime import date
 from models import db, Doctor, DoctorAvailability
+from services.authz import enforce_roles
 
 availability_bp = Blueprint("availability_bp", __name__)
+
+
+@availability_bp.before_request
+def _availability_role_guard():
+    if request.method == "GET":
+        return enforce_roles("patient", "doctor", "admin")
+    return enforce_roles("doctor", "admin")
 
 
 @availability_bp.route(
@@ -25,9 +34,12 @@ def doctor_availability(doctor_id):
         except ValueError:
             return jsonify({"error": "invalid date format, expected YYYY-MM-DD"}), 400
 
-        rows = DoctorAvailability.query.filter_by(
-            doctor_id=doctor_id, date=date_obj
-        ).all()
+        cache_key = f"availability:{doctor_id}:{date_str}"
+        cached_payload = cache.get(cache_key)
+        if cached_payload is not None:
+            return jsonify(cached_payload), 200
+
+        rows = DoctorAvailability.query.filter_by(doctor_id=doctor_id, date=date_obj).all()
 
         slots = [
             {
@@ -37,7 +49,9 @@ def doctor_availability(doctor_id):
             }
             for r in rows
         ]
-        return jsonify({"doctor_id": doctor_id, "date": date_str, "slots": slots}), 200
+        payload = {"doctor_id": doctor_id, "date": date_str, "slots": slots}
+        cache.set(cache_key, payload, timeout=90)
+        return jsonify(payload), 200
 
     data = request.get_json() or {}
     date_str = data.get("date")
@@ -51,6 +65,9 @@ def doctor_availability(doctor_id):
         date_obj = date.fromisoformat(date_str)
     except ValueError:
         return jsonify({"error": "invalid date format, expected YYYY-MM-DD"}), 400
+
+    if date_obj < date.today():
+        return jsonify({"error": "cannot set availability for past date"}), 400
 
     row = DoctorAvailability.query.filter_by(
         doctor_id=doctor_id, date=date_obj, time_slot=time_slot
@@ -73,6 +90,7 @@ def doctor_availability(doctor_id):
         db.session.add(row)
 
     db.session.commit()
+    cache.clear()
     return (
         jsonify(
             {

@@ -5,7 +5,6 @@ const apiBase = "http://127.0.0.1:5000";
 
 const loading = ref(false);
 const errorMessage = ref("");
-const successMessage = ref("");
 
 const patientId = ref(null);
 const appointments = ref([]);
@@ -28,26 +27,31 @@ async function resolvePatientId() {
     return;
   }
 
+  if (user.patient_id) {
+    patientId.value = Number(user.patient_id);
+    return;
+  }
+
   try {
     const res = await fetch(`${apiBase}/api/patient/by-user/${user.id}`);
     const data = await res.json();
 
     if (!res.ok) {
-      patientId.value = user.id;
-      successMessage.value = "Using user id fallback for patient mapping.";
+      errorMessage.value = data.error || data.msg || "Patient profile not found for current user";
       return;
     }
 
-    patientId.value = data.patient_id;
+    patientId.value = Number(data.patient_id);
+    const nextUser = { ...user, patient_id: patientId.value };
+    localStorage.setItem("user", JSON.stringify(nextUser));
   } catch {
-    patientId.value = user.id;
-    successMessage.value = "Using user id fallback for patient mapping.";
+    errorMessage.value = "Failed to resolve patient profile";
   }
 }
 
 async function fetchDoctors() {
   try {
-    const res = await fetch(`${apiBase}/api/admin/doctorinfo`);
+    const res = await fetch(`${apiBase}/api/patient/doctors/search`);
     const data = await res.json();
     if (!res.ok) {
       errorMessage.value =
@@ -96,40 +100,6 @@ function doctorDisplay(doctorId) {
   return `${doc.name || "Unknown"}${doc.specialization ? ` (${doc.specialization})` : ""}`;
 }
 
-function canCancel(appt) {
-  return appt.status !== "completed" && appt.status !== "cancelled";
-}
-
-async function cancelAppointment(appt) {
-  const confirmed = window.confirm(
-    `Cancel appointment #${appt.id} on ${appt.date} at ${appt.time_slot}?`,
-  );
-  if (!confirmed) return;
-
-  loading.value = true;
-  errorMessage.value = "";
-  successMessage.value = "";
-
-  try {
-    const res = await fetch(`${apiBase}/api/appointment/delete/${appt.id}`, {
-      method: "DELETE",
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      errorMessage.value =
-        data.error || data.msg || "Failed to cancel appointment";
-      return;
-    }
-
-    successMessage.value = `Appointment #${appt.id} cancelled successfully.`;
-    await fetchAppointments();
-  } catch {
-    errorMessage.value = "An error occurred while cancelling appointment";
-  } finally {
-    loading.value = false;
-  }
-}
-
 const sortedAppointments = computed(() => {
   return [...appointments.value].sort((a, b) => {
     if (a.date === b.date) return a.time_slot.localeCompare(b.time_slot);
@@ -137,8 +107,40 @@ const sortedAppointments = computed(() => {
   });
 });
 
+const statusSummary = computed(() => {
+  const summary = { booked: 0, completed: 0, cancelled: 0 };
+  for (const appt of appointments.value) {
+    const key = String(appt.status || "").toLowerCase();
+    if (summary[key] !== undefined) summary[key] += 1;
+  }
+  return summary;
+});
+
+const todayIso = computed(() => new Date().toISOString().slice(0, 10));
+
+const actionableAppointments = computed(() => {
+  return appointments.value.filter((appt) => {
+    const status = String(appt.status || "").toLowerCase();
+    return status === "booked" || status === "scheduled";
+  });
+});
+
+const todaysAppointments = computed(() => {
+  return actionableAppointments.value
+    .filter((appt) => appt.date === todayIso.value)
+    .sort((a, b) => a.time_slot.localeCompare(b.time_slot));
+});
+
+const upcomingAppointments = computed(() => {
+  return actionableAppointments.value
+    .filter((appt) => appt.date > todayIso.value)
+    .sort((a, b) => {
+      if (a.date === b.date) return a.time_slot.localeCompare(b.time_slot);
+      return a.date.localeCompare(b.date);
+    });
+});
+
 async function refreshAll() {
-  successMessage.value = "";
   await Promise.all([fetchDoctors(), fetchAppointments()]);
 }
 
@@ -149,16 +151,32 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section>
-    <h1>My Appointments</h1>
+  <section class="hms-page">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h1 class="h5 mb-1">My Appointments</h1>
+        <p class="text-muted mb-0">Track your booking history.</p>
+      </div>
+      <button class="btn btn-secondary btn-sm" @click="refreshAll" :disabled="loading">Refresh</button>
+    </div>
 
-    <p v-if="loading">Loading appointments...</p>
-    <p v-if="errorMessage">{{ errorMessage }}</p>
-    <p v-if="successMessage">{{ successMessage }}</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <span class="badge text-bg-secondary">Total: {{ appointments.length }}</span>
+      <span class="badge text-bg-primary">Booked: {{ statusSummary.booked }}</span>
+      <span class="badge text-bg-success">Completed: {{ statusSummary.completed }}</span>
+      <span class="badge text-bg-danger">Cancelled: {{ statusSummary.cancelled }}</span>
+      <span class="badge text-bg-info">Today: {{ todaysAppointments.length }}</span>
+      <span class="badge text-bg-warning">Upcoming: {{ upcomingAppointments.length }}</span>
+    </div>
 
-    <button @click="refreshAll" :disabled="loading">Refresh</button>
+    <p v-if="loading" class="text-muted">Loading appointments...</p>
+    <p v-if="errorMessage" class="text-danger">{{ errorMessage }}</p>
 
-    <table v-if="!loading && sortedAppointments.length">
+    <div class="card mb-3" v-if="!loading">
+      <div class="card-body">
+      <h2 class="h6">Today's Appointments</h2>
+      <div class="table-responsive">
+    <table class="table table-sm">
       <thead>
         <tr>
           <th>ID</th>
@@ -166,7 +184,64 @@ onMounted(async () => {
           <th>Date</th>
           <th>Time Slot</th>
           <th>Status</th>
-          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-if="!todaysAppointments.length"><td colspan="5">No appointments for today.</td></tr>
+        <tr v-for="appt in todaysAppointments" :key="`today-${appt.id}`">
+          <td>{{ appt.id }}</td>
+          <td>{{ doctorDisplay(appt.doctor_id) }}</td>
+          <td>{{ appt.date }}</td>
+          <td>{{ appt.time_slot }}</td>
+          <td>{{ appt.status }}</td>
+        </tr>
+      </tbody>
+    </table>
+      </div>
+      </div>
+    </div>
+
+    <div class="card mb-3" v-if="!loading">
+      <div class="card-body">
+      <h2 class="h6">Upcoming Appointments (Tomorrow and Onwards)</h2>
+      <div class="table-responsive">
+    <table class="table table-sm">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Doctor</th>
+          <th>Date</th>
+          <th>Time Slot</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-if="!upcomingAppointments.length"><td colspan="5">No upcoming appointments.</td></tr>
+        <tr v-for="appt in upcomingAppointments" :key="`upcoming-${appt.id}`">
+          <td>{{ appt.id }}</td>
+          <td>{{ doctorDisplay(appt.doctor_id) }}</td>
+          <td>{{ appt.date }}</td>
+          <td>{{ appt.time_slot }}</td>
+          <td>{{ appt.status }}</td>
+        </tr>
+      </tbody>
+    </table>
+      </div>
+      </div>
+    </div>
+
+    <div class="card" v-if="!loading && sortedAppointments.length">
+      <div class="card-body">
+      <h2 class="h6">All Appointments</h2>
+      <div class="table-responsive">
+    <table class="table table-sm">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Doctor</th>
+          <th>Date</th>
+          <th>Time Slot</th>
+          <th>Status</th>
         </tr>
       </thead>
       <tbody>
@@ -176,21 +251,14 @@ onMounted(async () => {
           <td>{{ appt.date }}</td>
           <td>{{ appt.time_slot }}</td>
           <td>{{ appt.status }}</td>
-          <td>
-            <button
-              v-if="canCancel(appt)"
-              @click="cancelAppointment(appt)"
-              :disabled="loading"
-            >
-              Cancel
-            </button>
-            <span v-else>N/A</span>
-          </td>
         </tr>
       </tbody>
     </table>
+      </div>
+      </div>
+    </div>
 
-    <p v-else-if="!loading">No appointments found.</p>
+    <p v-else-if="!loading" class="text-muted">No appointments found.</p>
   </section>
 </template>
 

@@ -15,6 +15,7 @@ async function handleLogin() {
   try {
     const res = await fetch("http://127.0.0.1:5000/auth/login", {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
       },
@@ -38,6 +39,9 @@ async function handleLogin() {
         username: data.username,
         email: data.email,
         role: data.role,
+        roles: data.roles || [],
+        doctor_id: data.doctor_id || null,
+        patient_id: data.patient_id || null,
       }),
     );
 
@@ -51,25 +55,40 @@ async function handleLogin() {
 </script>
 
 <template>
-  <nav bar />
-  <router-view />
-  <div>
-    <span>LOGIN</span>
-    <form @submit.prevent="handleLogin">
-      <input v-model="email" type="email" placeholder="Email" required />
-      <input
-        v-model="password"
-        type="password"
-        placeholder="Password"
-        required
-      />
-      <button type="submit" :disabled="loading">
-        {{ loading ? "Logging in..." : "Login" }}
-      </button>
-    </form>
-  </div>
+  <section class="hms-page">
+    <div class="row justify-content-center">
+      <div class="col-12 col-sm-10 col-md-6 col-lg-4">
+        <div class="card">
+          <div class="card-body">
+            <h1 class="h5 mb-3">Login</h1>
 
-  <p v-if="errorMessage">{{ errorMessage }}</p>
+            <form @submit.prevent="handleLogin" class="d-grid gap-3">
+              <div>
+                <label class="form-label" for="email">Email or Username</label>
+                <input id="email" v-model="email" class="form-control" placeholder="Enter email or username" required />
+              </div>
 
-  <footer />
+              <div>
+                <label class="form-label" for="password">Password</label>
+                <input
+                  id="password"
+                  v-model="password"
+                  type="password"
+                  class="form-control"
+                  placeholder="Enter password"
+                  required
+                />
+              </div>
+
+              <button class="btn btn-primary" type="submit" :disabled="loading">
+                {{ loading ? "Logging in..." : "Login" }}
+              </button>
+            </form>
+
+            <p v-if="errorMessage" class="text-danger small mt-3 mb-0">{{ errorMessage }}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 </template>
