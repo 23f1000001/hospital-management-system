@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from "vue";
 const doctors = ref([]);
 const loading = ref(false);
 const errorMessage = ref("");
+const successMessage = ref("");
 const showUpdateModal = ref(false);
 const showAddModal = ref(false);
 const selectedDoctorId = ref(null);
@@ -195,6 +196,7 @@ async function addDoctor() {
     }
 
     showAddModal.value = false;
+    successMessage.value = `Doctor added. Temporary password (shown once): ${data.temporary_password}`;
     fetchDoctors();
   } catch (err) {
     errorMessage.value = "An error occurred while adding doctor";
@@ -220,6 +222,7 @@ onMounted(() => {
     </div>
 
     <p v-if="errorMessage" class="text-danger small">{{ errorMessage }}</p>
+    <p v-if="successMessage" class="text-success small">{{ successMessage }}</p>
 
     <div class="card mb-3">
       <div class="card-body">

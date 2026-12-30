@@ -1,7 +1,6 @@
 import os
 
-from flask import Blueprint, current_app, jsonify, request, send_file
-from flask_login import current_user
+from flask import Blueprint, jsonify, request, send_file
 from extensions import cache
 from sqlalchemy import func, or_
 
@@ -15,14 +14,15 @@ from models import (
     User,
     db,
 )
-from services.authz import enforce_roles
+from services.authz import enforce_ownership, enforce_roles
 
 patient_bp = Blueprint("patient_bp", __name__)
 
 
 @patient_bp.before_request
 def _patient_role_guard():
-    return enforce_roles("patient", "admin")
+    # Patients may look up any doctor, so doctor_id is not an ownership check here.
+    return enforce_roles("patient", "admin") or enforce_ownership(skip=("doctor_id",))
 
 
 # fetch selected doctor info for patient view
@@ -301,75 +301,3 @@ def download_export(job_id):
         return jsonify({"msg": "export file not found on server"}), 404
 
     return send_file(job.file_path, as_attachment=True, download_name=os.path.basename(job.file_path))
-
-
-@patient_bp.route("/api/patient/dev/alerts/force-daily", methods=["POST"])
-def force_daily_alerts_dev():
-    from tasks.scheduled_tasks import send_daily_visit_reminders
-
-    payload = request.get_json(silent=True) or {}
-    target_date = (payload.get("date") or "").strip() or None
-    dummy_email = current_app.config.get("ALERT_TEST_EMAIL_TO")
-    patient = Patient.query.filter_by(user_id=getattr(current_user, "id", None)).first()
-    if not patient:
-        return jsonify({"error": "patient profile not found for current user"}), 404
-
-    try:
-        result = send_daily_visit_reminders(
-            target_date=target_date,
-            override_email=dummy_email,
-            consolidated_csv=True,
-            patient_id=patient.id,
-        )
-    except ValueError:
-        return jsonify({"error": "date must be YYYY-MM-DD"}), 400
-
-    return (
-        jsonify(
-            {
-                "msg": "forced daily alert run completed",
-                "using_dummy_email": bool(dummy_email),
-                "dummy_email": dummy_email,
-                "result": result,
-            }
-        ),
-        200,
-    )
-
-
-@patient_bp.route("/api/patient/dev/alerts/force-monthly", methods=["POST"])
-def force_monthly_alerts_dev():
-    from tasks.scheduled_tasks import send_monthly_doctor_activity_reports
-
-    payload = request.get_json(silent=True) or {}
-    month_str = (payload.get("month") or "").strip()
-
-    year = None
-    month = None
-    if month_str:
-        try:
-            year_part, month_part = month_str.split("-", 1)
-            year = int(year_part)
-            month = int(month_part)
-        except (ValueError, TypeError):
-            return jsonify({"error": "month must be YYYY-MM"}), 400
-
-    dummy_email = current_app.config.get("ALERT_TEST_EMAIL_TO")
-    result = send_monthly_doctor_activity_reports(
-        year=year,
-        month=month,
-        override_email=dummy_email,
-        consolidated_csv=True,
-    )
-
-    return (
-        jsonify(
-            {
-                "msg": "forced monthly alert run completed",
-                "using_dummy_email": bool(dummy_email),
-                "dummy_email": dummy_email,
-                "result": result,
-            }
-        ),
-        200,
-    )

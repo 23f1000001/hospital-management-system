@@ -4,7 +4,7 @@ from extensions import cache
 from models import db, Appointment, TreatmentRecord, Doctor
 from sqlalchemy.exc import IntegrityError
 from services.audit import add_audit_log, get_actor_user_id
-from services.authz import require_roles
+from services.authz import require_owner, require_roles
 
 treatment_bp = Blueprint("treatment_bp", __name__)
 
@@ -13,6 +13,7 @@ treatment_bp = Blueprint("treatment_bp", __name__)
     "/api/treatment/view_treatment/<int:appointment_id>", methods=["GET"]
 )
 @require_roles("doctor", "patient", "admin")
+@require_owner
 @cache.cached(timeout=120)
 def view_treatment_record(appointment_id):
     tr = TreatmentRecord.query.filter_by(appointment_id=appointment_id).first()
@@ -37,6 +38,7 @@ def view_treatment_record(appointment_id):
 
 @treatment_bp.route("/api/treatment/create/<int:appointment_id>", methods=["POST"])
 @require_roles("doctor", "admin")
+@require_owner
 def create_treatment_for_appointment(appointment_id):
 
     appt = Appointment.query.get(appointment_id)
@@ -63,7 +65,7 @@ def create_treatment_for_appointment(appointment_id):
     )
     db.session.add(tr)
     add_audit_log(
-        user_id=get_actor_user_id(default_user_id=doctor_id),
+        user_id=get_actor_user_id(),
         action="create_treatment",
         entity="TreatmentRecord",
         details=f"appointment_id={appointment_id}, doctor_id={doctor_id}",
@@ -79,6 +81,7 @@ def create_treatment_for_appointment(appointment_id):
 
 @treatment_bp.route("/api/treatment/prescription/<int:appointment_id>", methods=["PUT"])
 @require_roles("doctor", "admin")
+@require_owner
 def upsert_prescription_for_completed_appointment(appointment_id):
     appt = Appointment.query.get(appointment_id)
     if not appt:
@@ -100,7 +103,7 @@ def upsert_prescription_for_completed_appointment(appointment_id):
         if notes is not None:
             tr.notes = notes
         add_audit_log(
-            user_id=get_actor_user_id(default_user_id=appt.doctor_id),
+            user_id=get_actor_user_id(),
             action="update_prescription",
             entity="TreatmentRecord",
             details=f"appointment_id={appointment_id}, treatment_id={tr.id}",
@@ -118,7 +121,7 @@ def upsert_prescription_for_completed_appointment(appointment_id):
     )
     db.session.add(tr)
     add_audit_log(
-        user_id=get_actor_user_id(default_user_id=appt.doctor_id),
+        user_id=get_actor_user_id(),
         action="add_prescription",
         entity="TreatmentRecord",
         details=f"appointment_id={appointment_id}, doctor_id={appt.doctor_id}",

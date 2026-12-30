@@ -11,12 +11,6 @@ const departments = ref([]);
 const upcomingAppointments = ref([]);
 const historyRows = ref([]);
 const doctorDetails = ref(null);
-const forcingDaily = ref(false);
-const forcingMonthly = ref(false);
-const devDate = ref(new Date().toISOString().slice(0, 10));
-const devMonth = ref(new Date().toISOString().slice(0, 7));
-const devResultMessage = ref("");
-const devErrorMessage = ref("");
 const navRows = [
   { label: "Book Appointment", route: "/patient/book-appointment" },
   { label: "My Appointments", route: "/patient/appointments" },
@@ -81,54 +75,6 @@ async function fetchDashboard() {
   }
 }
 
-async function forceDailyAlerts() {
-  forcingDaily.value = true;
-  devResultMessage.value = "";
-  devErrorMessage.value = "";
-  try {
-    const res = await fetch(`${apiBase}/api/patient/dev/alerts/force-daily`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: devDate.value }),
-      credentials: "include",
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      devErrorMessage.value = data.error || data.msg || "Failed to run daily alert";
-      return;
-    }
-    devResultMessage.value = `Daily forced for ${data.result?.date || devDate.value}. One CSV email sent: ${data.result?.sent ?? 0}, Failed: ${data.result?.failed ?? 0}`;
-  } catch {
-    devErrorMessage.value = "Failed to run daily alert";
-  } finally {
-    forcingDaily.value = false;
-  }
-}
-
-async function forceMonthlyAlerts() {
-  forcingMonthly.value = true;
-  devResultMessage.value = "";
-  devErrorMessage.value = "";
-  try {
-    const res = await fetch(`${apiBase}/api/patient/dev/alerts/force-monthly`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ month: devMonth.value }),
-      credentials: "include",
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      devErrorMessage.value = data.error || data.msg || "Failed to run monthly alert";
-      return;
-    }
-    devResultMessage.value = `Monthly forced for ${data.result?.month || devMonth.value}. One CSV email sent: ${data.result?.sent ?? 0}, Failed: ${data.result?.failed ?? 0}`;
-  } catch {
-    devErrorMessage.value = "Failed to run monthly alert";
-  } finally {
-    forcingMonthly.value = false;
-  }
-}
-
 onMounted(fetchDashboard);
 </script>
 
@@ -163,35 +109,6 @@ onMounted(fetchDashboard);
         </div>
       </div>
     </div>
-
-    <article class="card mb-3">
-      <div class="card-body">
-      <h3 class="h6">test</h3>
-      <p class="small text-muted mb-2">
-        Forced daily and monthly CSV to burner acc email address.
-      </p>
-      <div class="row g-2 mb-2">
-        <div class="col-12 col-md-4">
-          <label class="form-label small">Force Daily Date</label>
-          <input v-model="devDate" type="date" class="form-control form-control-sm" />
-        </div>
-        <div class="col-12 col-md-4">
-          <label class="form-label small">Force Monthly (YYYY-MM)</label>
-          <input v-model="devMonth" type="month" class="form-control form-control-sm" />
-        </div>
-        <div class="col-12 col-md-4 d-flex align-items-end gap-2">
-          <button class="btn btn-outline-primary btn-sm" @click="forceDailyAlerts" :disabled="forcingDaily || forcingMonthly">
-            {{ forcingDaily ? "Running Daily..." : "Force Daily Alert" }}
-          </button>
-          <button class="btn btn-outline-secondary btn-sm" @click="forceMonthlyAlerts" :disabled="forcingDaily || forcingMonthly">
-            {{ forcingMonthly ? "Running Monthly..." : "Force Monthly Alert" }}
-          </button>
-        </div>
-      </div>
-      <p v-if="devResultMessage" class="small text-success mb-0">{{ devResultMessage }}</p>
-      <p v-if="devErrorMessage" class="small text-danger mb-0">{{ devErrorMessage }}</p>
-      </div>
-    </article>
 
     <article class="card mb-3">
       <div class="card-body">

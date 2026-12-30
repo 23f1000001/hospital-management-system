@@ -5,7 +5,7 @@ from models import db, Doctor, Patient, DoctorAvailability, Appointment
 from sqlalchemy.exc import IntegrityError
 from datetime import date
 from services.audit import add_audit_log, get_actor_user_id
-from services.authz import require_roles
+from services.authz import can_act_for_patient, require_owner, require_roles
 from services.notifications import send_email
 
 appointment_bp = Blueprint("appointment_bp", __name__)
@@ -22,8 +22,14 @@ def book_appointment():
         
     doctor_id = int(data["doctor_id"])
     patient_id = int(data["patient_id"])
-    date_obj = date.fromisoformat(data["date"])
+    try:
+        date_obj = date.fromisoformat(data["date"])
+    except ValueError:
+        return jsonify({"error": "invalid date format, expected YYYY-MM-DD"}), 400
     time_slot = str(data["time_slot"])
+
+    if not can_act_for_patient(patient_id):
+        return jsonify({"error": "forbidden"}), 403
 
     if not Doctor.query.get(doctor_id):
         return jsonify({"msg":"doctor not found"}), 404
@@ -56,7 +62,7 @@ def book_appointment():
     db.session.add(avail)
     
     add_audit_log(
-        user_id = get_actor_user_id(default_user_id=patient_id),
+        user_id = get_actor_user_id(),
         action = "Booked Appointment",
         entity = "Appointment",
         details = f"doctor id: {doctor_id}, patient id: {patient_id}, date: {date_obj}, timeslot: {time_slot}"
@@ -96,6 +102,7 @@ def book_appointment():
 #fetch appointments for doctor dash
 @appointment_bp.route("/api/appointment/list/doctor/<int:doctor_id>", methods=["GET"])
 @require_roles("doctor", "admin")
+@require_owner
 @cache.cached(timeout=120)
 def list_appointments_for_doc(doctor_id):
     
@@ -123,6 +130,7 @@ def list_appointments_for_doc(doctor_id):
 #fetch appts for patient dash
 @appointment_bp.route("/api/appointment/list/patient/<int:patient_id>", methods=["GET"])
 @require_roles("patient", "admin")
+@require_owner
 @cache.cached(timeout=120)
 def list_appointments_for_patient(patient_id):
 
@@ -154,6 +162,7 @@ def list_appointments_for_patient(patient_id):
 #delete appointment
 @appointment_bp.route("/api/appointment/delete/<int:appointment_id>", methods=["DELETE"])
 @require_roles("patient", "admin")
+@require_owner
 def deleteAppointment(appointment_id):
     appt = Appointment.query.get(appointment_id)
 
@@ -167,7 +176,7 @@ def deleteAppointment(appointment_id):
         avail.is_available = True
 
     add_audit_log(
-        user_id = get_actor_user_id(default_user_id=appt.patient_id),
+        user_id = get_actor_user_id(),
         action = "Deleted Appointment",
         entity = "Appointment",
         details = f"patient id: {appt.patient_id}, appointment id: {appt.id}"

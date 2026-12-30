@@ -3,7 +3,7 @@ from flask import Blueprint, request, jsonify, current_app
 from extensions import cache
 from datetime import date
 from models import db, Doctor, DoctorAvailability
-from services.authz import enforce_roles
+from services.authz import can_act_for_doctor, enforce_roles
 
 availability_bp = Blueprint("availability_bp", __name__)
 
@@ -52,6 +52,9 @@ def doctor_availability(doctor_id):
         payload = {"doctor_id": doctor_id, "date": date_str, "slots": slots}
         cache.set(cache_key, payload, timeout=90)
         return jsonify(payload), 200
+
+    if not can_act_for_doctor(doctor_id):
+        return jsonify({"error": "forbidden"}), 403
 
     data = request.get_json() or {}
     date_str = data.get("date")

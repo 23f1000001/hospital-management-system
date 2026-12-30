@@ -15,14 +15,14 @@ from models import (
     User,
 )
 from services.audit import add_audit_log, get_actor_user_id
-from services.authz import enforce_roles
+from services.authz import enforce_ownership, enforce_roles
 
 doctor_bp = Blueprint("doctor_bp", __name__)
 
 
 @doctor_bp.before_request
 def _doctor_role_guard():
-    return enforce_roles("doctor", "admin")
+    return enforce_roles("doctor", "admin") or enforce_ownership()
 
 
 def month_start_from_param(month_str):
@@ -264,7 +264,7 @@ def doctor_payments_overview(doctor_id):
 
     booked_count = Appointment.query.filter(
         Appointment.doctor_id == doctor_id,
-        Appointment.status == "booked",
+        Appointment.status.in_(["booked", "scheduled"]),
         Appointment.date >= month_start,
         Appointment.date < month_end,
     ).count()
@@ -386,7 +386,7 @@ def update_appointment_status(appointment_id):
     appt.status = new_status
     db.session.add(appt)
     add_audit_log(
-        user_id=get_actor_user_id(default_user_id=appt.doctor_id),
+        user_id=get_actor_user_id(),
         action="update_appointment_status",
         entity="Appointment",
         details=f"appointment_id={appt.id}, doctor_id={appt.doctor_id}, patient_id={appt.patient_id}, status={new_status}",

@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify, current_app
 from extensions import cache
 from sqlalchemy import func, or_
 from models import *
+import secrets
 import uuid
 from decimal import Decimal, InvalidOperation
 from datetime import date
@@ -95,10 +96,12 @@ def add_doctor():
         db.session.add(specialization)
         db.session.flush()
 
+    # Shown to the admin once in the response; only the hash is stored.
+    temporary_password = secrets.token_urlsafe(9)
     user = User(
         username=username,
         email=email,
-        password=hash_password("changeme123"),
+        password=hash_password(temporary_password),
         fs_uniquifier=str(uuid.uuid4()),
     )
 
@@ -133,6 +136,7 @@ def add_doctor():
         jsonify(
             {
                 "msg": "doctor added",
+                "temporary_password": temporary_password,
                 "doctor": {
                     "doctor_id": doctor.id,
                     "name": user.username,

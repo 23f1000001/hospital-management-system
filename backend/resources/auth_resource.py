@@ -105,14 +105,6 @@ def login():
     except Exception:
         is_valid = False
 
-    # Backward compatibility: allow old plaintext passwords once,
-    # then migrate them to hashed format on successful login.
-    if not is_valid and stored_password == password:
-        is_valid = True
-        user.password = hash_password(password)
-        db.session.add(user)
-        db.session.commit()
-
     if not is_valid:
         return jsonify({"error": "Invalid email or password"}), 401
 

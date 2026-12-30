@@ -1,21 +1,11 @@
-from flask import request
-from models import db, AuditLog
+from flask_login import current_user
+
+from models import AuditLog, db
 
 
-def get_actor_user_id(default_user_id=1):
-    """
-    Resolve actor user id from request context.
-    Dev fallback is user id 1 (admin seed user) when not provided.
-    """
-    value = request.headers.get("X-Actor-User-Id")
-    if value is None:
-        payload = request.get_json(silent=True) or {}
-        value = payload.get("actor_user_id")
-
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return int(default_user_id)
+def get_actor_user_id():
+    """The signed-in user. Never taken from the request, so logs can't be spoofed."""
+    return current_user.id
 
 
 def add_audit_log(user_id, action, entity, details=None):

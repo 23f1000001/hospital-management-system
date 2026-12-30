@@ -24,3 +24,5 @@ backend/exports/
 # Frontend build output
 frontend/dist/
 frontend/.vite/
+# Course submission report (kept locally)
+Project Report.pdf
