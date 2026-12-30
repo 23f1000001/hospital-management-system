@@ -15,7 +15,7 @@ and background jobs for reminders, reports and exports.
 ![SQLite](https://img.shields.io/badge/SQLite-zero--setup-003B57?logo=sqlite&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)
 
-[**Features**](#features) · [**Architecture**](#architecture) · [**Quick start**](#quick-start) · [**Security**](#security) · [**Tests**](#tests)
+[**Features**](#features) · [**Architecture**](#architecture) · [**Quick start**](#quick-start) · [**Security**](#security) · [**Tests**](#tests) · [**Design document**](docs/DESIGN.md)
 
 <br />
 
